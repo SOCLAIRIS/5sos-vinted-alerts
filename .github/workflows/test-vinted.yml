@@ -1,0 +1,25 @@
+
+name: Test Vinted access
+
+on:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check Vinted connection
+        run: |
+          curl -L --max-time 30 \
+            -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36" \
+            -sS -o /tmp/vinted.html \
+            -w "HTTP_STATUS=%{http_code}\n" \
+            "https://www.vinted.es/catalog?search_text=5sos&order=newest_first&catalog%5B%5D=3036"
+
+          python - <<'PY'
+          from pathlib import Path
+          html = Path("/tmp/vinted.html").read_text(errors="ignore")
+          print("PAGE_SIZE:", len(html))
+          for word in ["productItem", "datadome", "captcha", "Access denied"]:
+              print(word + ":", word.lower() in html.lower())
+          PY

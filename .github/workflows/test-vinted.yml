@@ -1,5 +1,5 @@
 
-name: Test Vinted access
+name: Test Vinted products
 
 on:
   workflow_dispatch:
@@ -8,18 +8,29 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - name: Check Vinted connection
+      - name: Check Vinted products
         run: |
           curl -L --max-time 30 \
             -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36" \
-            -sS -o /tmp/vinted.html \
-            -w "HTTP_STATUS=%{http_code}\n" \
-            "https://www.vinted.es/catalog?search_text=5sos&order=newest_first&catalog%5B%5D=3036"
+            -sS "https://www.vinted.es/catalog?search_text=5sos&order=newest_first&catalog%5B%5D=3036" \
+            -o /tmp/vinted.html
 
           python - <<'PY'
+          import re
           from pathlib import Path
+
           html = Path("/tmp/vinted.html").read_text(errors="ignore")
+          html = html.replace("\\/", "/")
+
           print("PAGE_SIZE:", len(html))
-          for word in ["productItem", "datadome", "captcha", "Access denied"]:
-              print(word + ":", word.lower() in html.lower())
+          print("PRODUCT_ITEM_COUNT:", html.lower().count("productitem"))
+
+          pattern = r'(?:https?://www\.vinted\.es)?/items/\d+[^"\'\s<>]*'
+          links = list(dict.fromkeys(re.findall(pattern, html)))
+
+          print("PRODUCT_LINKS_FOUND:", len(links))
+
+          for link in links[:5]:
+              print("ITEM:", link[:250])
           PY
+

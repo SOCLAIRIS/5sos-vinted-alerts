@@ -1,14 +1,14 @@
 
-name: Test Vinted products
+name: Inspect Vinted product data
 
 on:
   workflow_dispatch:
 
 jobs:
-  test:
+  inspect:
     runs-on: ubuntu-latest
     steps:
-      - name: Check Vinted products
+      - name: Inspect product card
         run: |
           curl -L --max-time 30 \
             -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36" \
@@ -16,21 +16,16 @@ jobs:
             -o /tmp/vinted.html
 
           python - <<'PY'
-          import re
           from pathlib import Path
+          import re
 
           html = Path("/tmp/vinted.html").read_text(errors="ignore")
-          html = html.replace("\\/", "/")
+          match = re.search(r'/items/\d+', html)
 
-          print("PAGE_SIZE:", len(html))
-          print("PRODUCT_ITEM_COUNT:", html.lower().count("productitem"))
-
-          pattern = r'(?:https?://www\.vinted\.es)?/items/\d+[^"\'\s<>]*'
-          links = list(dict.fromkeys(re.findall(pattern, html)))
-
-          print("PRODUCT_LINKS_FOUND:", len(links))
-
-          for link in links[:5]:
-              print("ITEM:", link[:250])
+          if match:
+              start = max(0, match.start() - 1500)
+              end = min(len(html), match.end() + 2500)
+              print(html[start:end])
+          else:
+              print("NO PRODUCT FOUND")
           PY
-

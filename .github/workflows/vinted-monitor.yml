@@ -38,3 +38,4 @@ jobs:
             git commit -m "Update seen Vinted listings"
             git push
           fi
+# Scheduler diagnostic test

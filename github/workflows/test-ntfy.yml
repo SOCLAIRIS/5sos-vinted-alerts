@@ -1,0 +1,17 @@
+
+name: Test ntfy notification
+
+on:
+  workflow_dispatch:
+
+jobs:
+  send-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send test notification
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+        run: |
+          curl --fail --silent --show-error \
+            -d "¡Conexión correcta! GitHub ya puede enviarte alertas de 5SOS." \
+            "https://ntfy.sh/${NTFY_TOPIC}"

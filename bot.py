@@ -172,10 +172,6 @@ def main():
 
     status = load_status()
 
-    if time.time() < status["blocked_until"]:
-        print("Pausa temporal por bloqueo de Vinted.")
-        return
-
     searches = json.loads(
         SEARCH_FILE.read_text(encoding="utf-8")
     )["searches"]
@@ -242,6 +238,20 @@ def main():
         status["blocked_until"] = 0
 
     save_status(status)
+
+        if errors:
+        notify(
+            topic,
+            "Vinted: error de comprobacion",
+            "Errores: " + ", ".join(errors)
+        )
+    else:
+        notify(
+            topic,
+            "Vinted: comprobacion correcta",
+            f"Busqueda completada. "
+            f"{len(all_products)} anuncios encontrados."
+        )
 
     if not all_products:
         print("Sin resultados válidos. Historial conservado.")

@@ -2,7 +2,6 @@
 import json
 import os
 import re
-import time
 from pathlib import Path
 from urllib.parse import urljoin, quote
 
@@ -13,9 +12,6 @@ BASE_URL = "https://www.vinted.es"
 SEARCH_FILE = Path("searches.json")
 STATE_FILE = Path("seen.json")
 STATUS_FILE = Path("status.json")
-
-FAILURE_LIMIT = 3
-BLOCK_WAIT = 0
 
 HEADERS = {
     "User-Agent": (
@@ -33,6 +29,7 @@ def get_products(search):
         headers=HEADERS,
         timeout=30
     )
+
     response.raise_for_status()
 
     soup = BeautifulSoup(response.text, "html.parser")
@@ -59,6 +56,7 @@ def get_products(search):
         url = urljoin(BASE_URL, href)
 
         image = card.select_one("img[alt]")
+
         raw_title = (
             link.get("title")
             or (image.get("alt") if image else "")
@@ -124,7 +122,7 @@ def send_notification(topic, product):
     message = (
         f'{product["title"]}\n'
         f'Precio: {product["price"]}\n'
-        f'Búsqueda: {product["search"]}'
+        f'Busqueda: {product["search"]}'
     )
 
     notify(
@@ -134,7 +132,7 @@ def send_notification(topic, product):
         product["url"]
     )
 
-    print("Notificación enviada:", product["id"])
+    print("Notificacion enviada:", product["id"])
 
 
 def load_status():
@@ -171,6 +169,7 @@ def main():
         raise RuntimeError("Falta el secreto NTFY_TOPIC")
 
     status = load_status()
+    status["blocked_until"] = 0
 
     searches = json.loads(
         SEARCH_FILE.read_text(encoding="utf-8")
@@ -178,84 +177,52 @@ def main():
 
     all_products = {}
     errors = []
+    successful_searches = 0
+    sent_notifications = 0
+    notification_errors = 0
+    new_count = 0
+
+    print("Iniciando comprobacion de Vinted...")
 
     for search in searches:
         try:
             products = get_products(search)
             all_products.update(products)
+            successful_searches += 1
 
         except requests.exceptions.HTTPError as error:
             code = error.response.status_code
 
-            print(f'Error {code}: {search["name"]}')
-            errors.append(f'Error HTTP {code}')
+            message = (
+                f'{search["name"]}: Error HTTP {code}'
+            )
+
+            print(message)
+            errors.append(message)
 
             if code in (403, 429):
-                status["blocked_until"] = (
-                    time.time() + BLOCK_WAIT
+                print(
+                    "Vinted ha rechazado el acceso. "
+                    "Finalizando las consultas."
                 )
-                print("Consultas pausadas durante una hora.")
                 break
 
-        except (requests.exceptions.RequestException,
-                RuntimeError) as error:
-            print(f'Error: {error}')
-            errors.append(str(error))
+        except (
+            requests.exceptions.RequestException,
+            RuntimeError
+        ) as error:
+
+            message = f'{search["name"]}: {error}'
+            print(message)
+            errors.append(message)
 
     if errors:
         status["failures"] += 1
-
-        if (
-            status["failures"] >= FAILURE_LIMIT
-            and not status["alert_sent"]
-        ):
-            try:
-                notify(
-                    topic,
-                    "Aviso: bot de Vinted",
-                    "El bot lleva varias consultas fallidas. "
-                    "Puede haber un bloqueo temporal de Vinted."
-                )
-                status["alert_sent"] = True
-
-            except requests.exceptions.RequestException:
-                print("No se pudo enviar el aviso de error.")
-
     else:
-        if status["alert_sent"]:
-            try:
-                notify(
-                    topic,
-                    "Bot de Vinted recuperado",
-                    "El bot vuelve a funcionar correctamente."
-                )
-                status["alert_sent"] = False
-
-            except requests.exceptions.RequestException:
-                print("No se pudo enviar el aviso de recuperación.")
-
         status["failures"] = 0
-        status["blocked_until"] = 0
 
+    status["alert_sent"] = False
     save_status(status)
-
-        if errors:
-        notify(
-            topic,
-            "Vinted: error de comprobacion",
-            "Errores: " + ", ".join(errors)
-        )
-    else:
-        notify(
-            topic,
-            "Vinted: comprobacion correcta",
-            f"Busqueda completada. "
-            f"{len(all_products)} anuncios encontrados."
-        )
-
-    if not all_products:
-        print("Sin resultados válidos. Historial conservado.")
-        return
 
     if STATE_FILE.exists():
         seen = set(
@@ -269,12 +236,12 @@ def main():
         first_run = True
 
     if first_run:
-        if errors:
+        if not errors and all_products:
+            print("Guardando anuncios existentes.")
+            seen.update(all_products.keys())
+            save_seen(seen)
+        else:
             print("Esperando una primera consulta completa.")
-            return
-
-        print("Guardando anuncios existentes.")
-        seen.update(all_products.keys())
 
     else:
         new_products = [
@@ -283,19 +250,60 @@ def main():
             if product_id not in seen
         ]
 
-        print("Anuncios nuevos:", len(new_products))
+        new_count = len(new_products)
+
+        print("Anuncios nuevos:", new_count)
 
         for product in new_products:
             try:
                 send_notification(topic, product)
                 seen.add(product["id"])
+                sent_notifications += 1
 
             except requests.exceptions.RequestException:
-                print("Error enviando notificación.")
+                notification_errors += 1
+                print("Error enviando notificacion.")
 
-    save_seen(seen)
+        save_seen(seen)
+
+    if errors:
+        title = "Vinted: error de comprobacion"
+
+        message = (
+            f"Busquedas correctas: "
+            f"{successful_searches}/{len(searches)}\n"
+            f"Anuncios encontrados: {len(all_products)}\n"
+            f"Anuncios nuevos: {new_count}\n"
+            f"Errores: {', '.join(errors)}\n"
+            "Historial conservado."
+        )
+
+    else:
+        title = "Vinted: comprobacion correcta"
+
+        message = (
+            f"Busquedas correctas: "
+            f"{successful_searches}/{len(searches)}\n"
+            f"Anuncios encontrados: {len(all_products)}\n"
+            f"Anuncios nuevos: {new_count}\n"
+            f"Notificaciones enviadas: {sent_notifications}"
+        )
+
+    if notification_errors:
+        message += (
+            f"\nNotificaciones fallidas: {notification_errors}"
+        )
+
+    print(title)
+    print(message)
+
+    try:
+        notify(topic, title, message)
+        print("Aviso de comprobacion enviado.")
+
+    except requests.exceptions.RequestException:
+        print("No se pudo enviar el aviso de comprobacion.")
 
 
 if __name__ == "__main__":
     main()
-

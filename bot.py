@@ -15,7 +15,7 @@ STATE_FILE = Path("seen.json")
 STATUS_FILE = Path("status.json")
 
 FAILURE_LIMIT = 3
-BLOCK_WAIT = 3600
+BLOCK_WAIT = 0
 
 HEADERS = {
     "User-Agent": (

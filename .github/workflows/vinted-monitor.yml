@@ -1,12 +1,15 @@
+
 name: Vinted 5SOS alerts
 
 on:
-  schedule:
-    - cron: "2,7,12,17,22,27,32,37,42,47,52,57 * * * *"
   workflow_dispatch:
 
 permissions:
   contents: write
+
+concurrency:
+  group: vinted-monitor
+  cancel-in-progress: false
 
 jobs:
   monitor:
@@ -29,13 +32,13 @@ jobs:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
         run: python bot.py
 
-      - name: Save seen listings
+      - name: Save bot state
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add seen.json
+          git add seen.json status.json
           if ! git diff --cached --quiet; then
-            git commit -m "Update seen Vinted listings"
+            git commit -m "Update Vinted bot state"
             git push
           fi
-# Scheduler diagnostic test
+

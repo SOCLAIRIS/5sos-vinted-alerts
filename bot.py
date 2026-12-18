@@ -2,7 +2,7 @@
 import json
 import os
 import re
-import sys
+import time
 from pathlib import Path
 from urllib.parse import urljoin, quote
 
@@ -12,6 +12,10 @@ from bs4 import BeautifulSoup
 BASE_URL = "https://www.vinted.es"
 SEARCH_FILE = Path("searches.json")
 STATE_FILE = Path("seen.json")
+STATUS_FILE = Path("status.json")
+
+FAILURE_LIMIT = 3
+BLOCK_WAIT = 3600
 
 HEADERS = {
     "User-Agent": (
@@ -91,33 +95,73 @@ def get_products(search):
         f'{len(products)} anuncios encontrados'
     )
 
+    if not products:
+        raise RuntimeError("No se han encontrado anuncios")
+
     return products
 
 
-def send_notification(topic, product):
-    topic_url = (
-        "https://ntfy.sh/" + quote(topic, safe="")
+def notify(topic, title, message, click=None):
+    headers = {
+        "Title": title,
+        "Priority": "high"
+    }
+
+    if click:
+        headers["Click"] = click
+
+    response = requests.post(
+        "https://ntfy.sh/" + quote(topic, safe=""),
+        data=message.encode("utf-8"),
+        headers=headers,
+        timeout=20
     )
 
+    response.raise_for_status()
+
+
+def send_notification(topic, product):
     message = (
         f'{product["title"]}\n'
         f'Precio: {product["price"]}\n'
         f'Búsqueda: {product["search"]}'
     )
 
-    response = requests.post(
-        topic_url,
-        data=message.encode("utf-8"),
-        headers={
-            "Title": "Nuevo anuncio de 5SOS en Vinted",
-            "Click": product["url"],
-            "Priority": "high"
-        },
-        timeout=20
+    notify(
+        topic,
+        "Nuevo anuncio de 5SOS en Vinted",
+        message,
+        product["url"]
     )
 
-    response.raise_for_status()
     print("Notificación enviada:", product["id"])
+
+
+def load_status():
+    if STATUS_FILE.exists():
+        return json.loads(
+            STATUS_FILE.read_text(encoding="utf-8")
+        )
+
+    return {
+        "failures": 0,
+        "alert_sent": False,
+        "blocked_until": 0
+    }
+
+
+def save_status(status):
+    STATUS_FILE.write_text(
+        json.dumps(status, indent=2),
+        encoding="utf-8"
+    )
+
+
+def save_seen(seen):
+    STATE_FILE.write_text(
+        json.dumps(sorted(seen), indent=2),
+        encoding="utf-8"
+    )
 
 
 def main():
@@ -126,22 +170,88 @@ def main():
     if not topic:
         raise RuntimeError("Falta el secreto NTFY_TOPIC")
 
+    status = load_status()
+
+    if time.time() < status["blocked_until"]:
+        print("Pausa temporal por bloqueo de Vinted.")
+        return
+
     searches = json.loads(
         SEARCH_FILE.read_text(encoding="utf-8")
     )["searches"]
 
     all_products = {}
+    errors = []
 
     for search in searches:
-        products = get_products(search)
-        all_products.update(products)
+        try:
+            products = get_products(search)
+            all_products.update(products)
+
+        except requests.exceptions.HTTPError as error:
+            code = error.response.status_code
+
+            print(f'Error {code}: {search["name"]}')
+            errors.append(f'Error HTTP {code}')
+
+            if code in (403, 429):
+                status["blocked_until"] = (
+                    time.time() + BLOCK_WAIT
+                )
+                print("Consultas pausadas durante una hora.")
+                break
+
+        except (requests.exceptions.RequestException,
+                RuntimeError) as error:
+            print(f'Error: {error}')
+            errors.append(str(error))
+
+    if errors:
+        status["failures"] += 1
+
+        if (
+            status["failures"] >= FAILURE_LIMIT
+            and not status["alert_sent"]
+        ):
+            try:
+                notify(
+                    topic,
+                    "Aviso: bot de Vinted",
+                    "El bot lleva varias consultas fallidas. "
+                    "Puede haber un bloqueo temporal de Vinted."
+                )
+                status["alert_sent"] = True
+
+            except requests.exceptions.RequestException:
+                print("No se pudo enviar el aviso de error.")
+
+    else:
+        if status["alert_sent"]:
+            try:
+                notify(
+                    topic,
+                    "Bot de Vinted recuperado",
+                    "El bot vuelve a funcionar correctamente."
+                )
+                status["alert_sent"] = False
+
+            except requests.exceptions.RequestException:
+                print("No se pudo enviar el aviso de recuperación.")
+
+        status["failures"] = 0
+        status["blocked_until"] = 0
+
+    save_status(status)
 
     if not all_products:
-        raise RuntimeError("No se han encontrado anuncios")
+        print("Sin resultados válidos. Historial conservado.")
+        return
 
     if STATE_FILE.exists():
         seen = set(
-            json.loads(STATE_FILE.read_text(encoding="utf-8"))
+            json.loads(
+                STATE_FILE.read_text(encoding="utf-8")
+            )
         )
         first_run = False
     else:
@@ -149,10 +259,13 @@ def main():
         first_run = True
 
     if first_run:
-        print(
-            "Primera ejecución: guardando anuncios existentes "
-            "sin enviar notificaciones."
-        )
+        if errors:
+            print("Esperando una primera consulta completa.")
+            return
+
+        print("Guardando anuncios existentes.")
+        seen.update(all_products.keys())
+
     else:
         new_products = [
             product
@@ -163,15 +276,16 @@ def main():
         print("Anuncios nuevos:", len(new_products))
 
         for product in new_products:
-            send_notification(topic, product)
+            try:
+                send_notification(topic, product)
+                seen.add(product["id"])
 
-    updated_seen = seen | set(all_products.keys())
+            except requests.exceptions.RequestException:
+                print("Error enviando notificación.")
 
-    STATE_FILE.write_text(
-        json.dumps(sorted(updated_seen)[-5000:], indent=2),
-        encoding="utf-8"
-    )
+    save_seen(seen)
 
 
 if __name__ == "__main__":
     main()
+

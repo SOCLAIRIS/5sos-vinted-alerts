@@ -216,7 +216,7 @@ def main():
             print(message)
             errors.append(message)
 
-        if errors:
+    if errors:
         status["failures"] += 1
 
         if not status["alert_sent"]:
@@ -226,7 +226,9 @@ def main():
                     "Vinted: error de acceso",
                     ", ".join(errors)
                 )
+
                 status["alert_sent"] = True
+                print("Aviso de error enviado.")
 
             except requests.exceptions.RequestException:
                 print("No se pudo enviar el aviso de error.")
@@ -241,7 +243,9 @@ def main():
                     "Vinted: acceso recuperado",
                     "El bot vuelve a funcionar correctamente."
                 )
+
                 status["alert_sent"] = False
+                print("Aviso de recuperacion enviado.")
 
             except requests.exceptions.RequestException:
                 print("No se pudo enviar el aviso de recuperacion.")
@@ -320,7 +324,6 @@ def main():
 
     print(title)
     print(message)
-
 
 
 if __name__ == "__main__":

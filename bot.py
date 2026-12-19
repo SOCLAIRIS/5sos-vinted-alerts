@@ -216,12 +216,36 @@ def main():
             print(message)
             errors.append(message)
 
-    if errors:
+        if errors:
         status["failures"] += 1
+
+        if not status["alert_sent"]:
+            try:
+                notify(
+                    topic,
+                    "Vinted: error de acceso",
+                    ", ".join(errors)
+                )
+                status["alert_sent"] = True
+
+            except requests.exceptions.RequestException:
+                print("No se pudo enviar el aviso de error.")
+
     else:
         status["failures"] = 0
 
-    status["alert_sent"] = False
+        if status["alert_sent"]:
+            try:
+                notify(
+                    topic,
+                    "Vinted: acceso recuperado",
+                    "El bot vuelve a funcionar correctamente."
+                )
+                status["alert_sent"] = False
+
+            except requests.exceptions.RequestException:
+                print("No se pudo enviar el aviso de recuperacion.")
+
     save_status(status)
 
     if STATE_FILE.exists():
@@ -297,12 +321,6 @@ def main():
     print(title)
     print(message)
 
-    try:
-        notify(topic, title, message)
-        print("Aviso de comprobacion enviado.")
-
-    except requests.exceptions.RequestException:
-        print("No se pudo enviar el aviso de comprobacion.")
 
 
 if __name__ == "__main__":

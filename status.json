@@ -1,5 +1,5 @@
 {
-  "failures": 0,
-  "alert_sent": false,
+  "failures": 1,
+  "alert_sent": true,
   "blocked_until": 0
 }
